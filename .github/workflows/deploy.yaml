@@ -1,0 +1,154 @@
+name: Deploy to AWS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: rdicidr
+  ECS_CLUSTER: rdicidr-cluster
+  ECS_SERVICE: rdicidr-service
+  TASK_FAMILY: rdicidr
+  SECURITY_GROUP: rdicidr-web
+  EXECUTION_ROLE: ecsTaskExecutionRole
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Ensure ECR repository exists
+        run: |
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1 \
+            || aws ecr create-repository --repository-name "$ECR_REPOSITORY" >/dev/null
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        id: image
+        working-directory: codebase/rdicidr-0.1.0
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          docker build \
+            --build-arg GIT_SHA=${{ github.sha }} \
+            --build-arg RUN_ID=${{ github.run_id }} \
+            -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "uri=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure ECS infrastructure exists
+        id: infra
+        run: |
+          set -euo pipefail
+          # Task execution role (lets ECS pull from ECR and write logs)
+          if ! aws iam get-role --role-name "$EXECUTION_ROLE" >/dev/null 2>&1; then
+            aws iam create-role --role-name "$EXECUTION_ROLE" \
+              --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ecs-tasks.amazonaws.com"},"Action":"sts:AssumeRole"}]}' >/dev/null
+            aws iam attach-role-policy --role-name "$EXECUTION_ROLE" \
+              --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+            sleep 10
+          fi
+          echo "role_arn=$(aws iam get-role --role-name "$EXECUTION_ROLE" --query Role.Arn --output text)" >> "$GITHUB_OUTPUT"
+
+          # Cluster and log group
+          aws ecs create-cluster --cluster-name "$ECS_CLUSTER" >/dev/null
+          aws logs create-log-group --log-group-name "/ecs/$TASK_FAMILY" 2>/dev/null || true
+
+          # Default VPC, its subnets and a security group open on port 80
+          VPC_ID=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text)
+          SUBNETS=$(aws ec2 describe-subnets --filters Name=vpc-id,Values="$VPC_ID" Name=default-for-az,Values=true \
+            --query 'Subnets[].SubnetId' --output text | tr '\t' ',')
+          SG_ID=$(aws ec2 describe-security-groups --filters Name=vpc-id,Values="$VPC_ID" Name=group-name,Values="$SECURITY_GROUP" \
+            --query 'SecurityGroups[0].GroupId' --output text)
+          if [ "$SG_ID" = "None" ]; then
+            SG_ID=$(aws ec2 create-security-group --group-name "$SECURITY_GROUP" --description "rdicidr public HTTP" \
+              --vpc-id "$VPC_ID" --query GroupId --output text)
+            aws ec2 authorize-security-group-ingress --group-id "$SG_ID" --protocol tcp --port 80 --cidr 0.0.0.0/0
+          fi
+          echo "subnets=$SUBNETS" >> "$GITHUB_OUTPUT"
+          echo "sg_id=$SG_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Register task definition
+        id: taskdef
+        env:
+          IMAGE: ${{ steps.image.outputs.uri }}
+          ROLE_ARN: ${{ steps.infra.outputs.role_arn }}
+        run: |
+          cat > taskdef.json <<EOF
+          {
+            "family": "$TASK_FAMILY",
+            "networkMode": "awsvpc",
+            "requiresCompatibilities": ["FARGATE"],
+            "cpu": "256",
+            "memory": "512",
+            "executionRoleArn": "$ROLE_ARN",
+            "containerDefinitions": [{
+              "name": "rdicidr",
+              "image": "$IMAGE",
+              "essential": true,
+              "portMappings": [{ "containerPort": 80, "protocol": "tcp" }],
+              "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                  "awslogs-group": "/ecs/$TASK_FAMILY",
+                  "awslogs-region": "$AWS_REGION",
+                  "awslogs-stream-prefix": "rdicidr"
+                }
+              }
+            }]
+          }
+          EOF
+          ARN=$(aws ecs register-task-definition --cli-input-json file://taskdef.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+          echo "arn=$ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update ECS service
+        env:
+          TASK_DEF: ${{ steps.taskdef.outputs.arn }}
+          SUBNETS: ${{ steps.infra.outputs.subnets }}
+          SG_ID: ${{ steps.infra.outputs.sg_id }}
+        run: |
+          set -euo pipefail
+          STATUS=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].status' --output text 2>/dev/null || echo NONE)
+          if [ "$STATUS" = "ACTIVE" ]; then
+            aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" \
+              --task-definition "$TASK_DEF" --force-new-deployment >/dev/null
+          else
+            aws ecs create-service --cluster "$ECS_CLUSTER" --service-name "$ECS_SERVICE" \
+              --task-definition "$TASK_DEF" --desired-count 1 --launch-type FARGATE \
+              --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG_ID],assignPublicIp=ENABLED}" >/dev/null
+          fi
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+
+      - name: Verify public /version endpoint
+        run: |
+          set -euo pipefail
+          TASK_ARN=$(aws ecs list-tasks --cluster "$ECS_CLUSTER" --service-name "$ECS_SERVICE" \
+            --desired-status RUNNING --query 'taskArns[0]' --output text)
+          ENI=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
+            --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value" --output text)
+          PUBLIC_IP=$(aws ec2 describe-network-interfaces --network-interface-ids "$ENI" \
+            --query 'NetworkInterfaces[0].Association.PublicIp' --output text)
+          echo "Public URL: http://$PUBLIC_IP/version"
+          curl -fsS --retry 10 --retry-delay 5 --retry-all-errors "http://$PUBLIC_IP/version"
+          echo "### Deployed: http://$PUBLIC_IP/version" >> "$GITHUB_STEP_SUMMARY"
