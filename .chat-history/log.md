@@ -65,3 +65,23 @@
 - user_prompt: "yes, start step 5"
 - assistant_response_summary: "Deleted old Deployment/Service from default namespace. Created branch feature/fix-k8s from updated main. Renamed k8s/deployment.yaml -> k8s/statefulset.yaml and converted to StatefulSet (namespace production, serviceName rdicidr-headless, replicas 3, containerPort 80, requests 64Mi/50m limits 128Mi/200m, liveness /health:80 initialDelay 5 period 10 failureThreshold 3, readiness /health:80, kept imagePullPolicy IfNotPresent). service.yaml: namespace production, selector app=rdicidr, port 8080 -> targetPort 80, plus headless Service rdicidr-headless. Added k8s/namespace.yaml and codebase/.gitattributes (eol=lf), re-checked out codebase with LF. Built image with 'minikube image build -t rdicidr:latest'. Applied manifests: statefulset 3/3, pods rdicidr-0/1/2 Running 1/1, 0 restarts, 0 Unhealthy probe events, service 8080/TCP with 3 endpoints. Committed and opened PR."
 - files_affected: "k8s/statefulset.yaml (renamed from k8s/deployment.yaml), k8s/service.yaml, k8s/namespace.yaml, codebase/.gitattributes"
+---
+- timestamp: "2026-10-24T14:44:00-06:00"
+- user_prompt: "yes, start step 6"
+- assistant_response_summary: "hosts file has no fsl-challenge.me entry; port 80 free. Started background 'kubectl port-forward svc/rdicidr-service 80:8080 -n production --address 127.0.0.1'. curl http://127.0.0.1/ -> HTTP 200, /health -> ok. Gave user admin PowerShell instructions to add '127.0.0.1 fsl-challenge.me' to C:\\Windows\\System32\\drivers\\etc\\hosts. Waiting for user to confirm."
+- files_affected: "none"
+---
+- timestamp: "2026-10-24T14:47:00-06:00"
+- user_prompt: "done, hosts file updated"
+- assistant_response_summary: "Verified hosts line 24 '127.0.0.1 fsl-challenge.me'. curl http://fsl-challenge.me/ -> HTTP 200, title 'RDerik Interactive CIDR'; /health -> ok. Asked user to confirm in browser; next: merge PR #2 after CI passes."
+- files_affected: "none"
+---
+- timestamp: "2026-10-24T14:51:00-06:00"
+- user_prompt: "yes, merge PR #2"
+- assistant_response_summary: "Confirmed PR #2 CI run 40131035130 success (install, lint, test, build) and bot evidence commit 155d6f4. Merged PR #2 (merge commit 888779f, mergedAt 2026-10-24T20:51:11Z), switched local to main and pulled. Part 2 complete; cluster and port-forward left running. Next proposed: Part 3 (AWS deploy: /version endpoint, Dockerfile build args, ECR + App Runner workflow)."
+- files_affected: "none"
+---
+- timestamp: "2026-10-24T14:57:00-06:00"
+- user_prompt: "yes, start part 3"
+- assistant_response_summary: "Created branch feature/aws-deploy. AWS checks: IAM user devops-practice has AdministratorAccess; App Runner unavailable (SubscriptionRequiredException) so switched to ECS Fargate; default VPC exists; ecsTaskExecutionRole missing; no GitHub secrets yet. Added nginx 'location = /version' serving version.json as application/json; Dockerfile ARG GIT_SHA/RUN_ID writes version.json in nginx stage. New .github/workflows/deploy.yaml (push to main + workflow_dispatch): configure-aws-credentials from secrets AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, ensure ECR repo rdicidr, docker build --build-arg GIT_SHA=github.sha RUN_ID=github.run_id, push, ensure execution role/cluster rdicidr-cluster/log group/security group rdicidr-web port 80, register Fargate task def (256 CPU/512 MB), create/update service rdicidr-service with public IP, wait services-stable, curl public /version. Local nginx test: /version -> 200 application/json '{ \"sha\": \"abc123\", \"run_id\": \"999\" }'. Asked user to set GitHub secrets themselves."
+- files_affected: "codebase/rdicidr-0.1.0/nginx.conf, codebase/rdicidr-0.1.0/Dockerfile, .github/workflows/deploy.yaml"
