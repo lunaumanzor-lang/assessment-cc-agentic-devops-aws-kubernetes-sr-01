@@ -49,3 +49,19 @@
 - user_prompt: "yes, start step 3"
 - assistant_response_summary: "Found prettier 3.3.1 incompatible with eslint-plugin-prettier v4 / ESLint 7 (react-scripts 4); pinned prettier 2.8.8 and added devDependencies eslint-plugin-prettier@^4.2.5 + eslint-config-prettier@^8.10.2; regenerated package-lock.json in node:15.5.1-alpine (npm 7.3.0). Local container run: tests 11/11 pass; lint showed 597 'Delete CR' errors caused only by Windows CRLF working copy (git ls-files --eol shows i/lf w/crlf), with LF files lint and build pass. Rewrote ci.yaml: removed push 'feature-*', node-version-file .nvmrc, npm install, actions v4, chained needs install->lint->test->build, CI=true npm run test, fixed build cache key node-modules-, fail-on-cache-miss, workflow env REACT_APP_API_URL. Committed and pushed to PR #1. User asked when they can check GitHub."
 - files_affected: "codebase/rdicidr-0.1.0/package.json, codebase/rdicidr-0.1.0/package-lock.json, .github/workflows/ci.yaml"
+- result: "Commit 5fba0bc pushed. CI run 40129894032 on PR #1 passed: install 44s, lint 18s, test 18s, build 22s, sequential. Only informational annotations (Node 20 actions deprecation, ubuntu-latest migration). Next: merge PR #1 (awaiting user)."
+---
+- timestamp: "2026-10-24T14:32:00-06:00"
+- user_prompt: "yes, merge PR #1"
+- assistant_response_summary: "Confirmed bot evidence commit 5ee60e1 (run 40129894032 success) on feature/fix-ci, then merged PR #1 with a merge commit (47539fe, mergedAt 2026-10-24T20:31:49Z). Switched local to main and pulled. Part 1 (CI) complete. Next proposed: step 4, start minikube and apply k8s manifests to observe failures."
+- files_affected: "none"
+---
+- timestamp: "2026-10-24T14:35:00-06:00"
+- user_prompt: "yes, start step 4"
+- assistant_response_summary: "minikube already running (Docker 4GB RAM, 2 CPU). kubectl apply -f k8s/ with original manifests: Deployment rdicidr created in default namespace (not StatefulSet, 0/2 ready); pods Pending with FailedScheduling '1 Insufficient cpu, 1 Insufficient memory' (requests 4Gi/4 CPU); Service rdicidr-service port 80, selector app=rdicidr-web, Endpoints <none>; namespace production not found; image rdicidr:latest not present in minikube. Noted risk: building image from Windows working copy fails lint during react-scripts build because of CRLF line endings. Waiting for user before step 5."
+- files_affected: "none"
+---
+- timestamp: "2026-10-24T14:42:00-06:00"
+- user_prompt: "yes, start step 5"
+- assistant_response_summary: "Deleted old Deployment/Service from default namespace. Created branch feature/fix-k8s from updated main. Renamed k8s/deployment.yaml -> k8s/statefulset.yaml and converted to StatefulSet (namespace production, serviceName rdicidr-headless, replicas 3, containerPort 80, requests 64Mi/50m limits 128Mi/200m, liveness /health:80 initialDelay 5 period 10 failureThreshold 3, readiness /health:80, kept imagePullPolicy IfNotPresent). service.yaml: namespace production, selector app=rdicidr, port 8080 -> targetPort 80, plus headless Service rdicidr-headless. Added k8s/namespace.yaml and codebase/.gitattributes (eol=lf), re-checked out codebase with LF. Built image with 'minikube image build -t rdicidr:latest'. Applied manifests: statefulset 3/3, pods rdicidr-0/1/2 Running 1/1, 0 restarts, 0 Unhealthy probe events, service 8080/TCP with 3 endpoints. Committed and opened PR."
+- files_affected: "k8s/statefulset.yaml (renamed from k8s/deployment.yaml), k8s/service.yaml, k8s/namespace.yaml, codebase/.gitattributes"
