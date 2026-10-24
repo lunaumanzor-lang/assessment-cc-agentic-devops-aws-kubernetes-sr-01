@@ -43,3 +43,9 @@
 - user_prompt: "ok"
 - assistant_response_summary: "Step 2: git pull origin main (up to date), created branch feature/fix-ci, committed CLAUDE.md and .chat-history/log.md without CI changes, pushed and opened PR against main to trigger CI Pipeline and observe the original failure."
 - files_affected: "CLAUDE.md, .chat-history/log.md (committed)"
+- result: "PR #1 opened. CI run 40129014088 failed at install -> npm ci: 'package.json and package-lock.json are not in sync ... Missing: prettier@3.3.1' (confirms defect 2). lint/test/build skipped. Bot commit 5493272 added .ci-evidence record; its run 40129052831 shows action_required (bot-triggered, harmless). Pulled bot commit locally."
+---
+- timestamp: "2026-10-24T14:25:00-06:00"
+- user_prompt: "yes, start step 3"
+- assistant_response_summary: "Found prettier 3.3.1 incompatible with eslint-plugin-prettier v4 / ESLint 7 (react-scripts 4); pinned prettier 2.8.8 and added devDependencies eslint-plugin-prettier@^4.2.5 + eslint-config-prettier@^8.10.2; regenerated package-lock.json in node:15.5.1-alpine (npm 7.3.0). Local container run: tests 11/11 pass; lint showed 597 'Delete CR' errors caused only by Windows CRLF working copy (git ls-files --eol shows i/lf w/crlf), with LF files lint and build pass. Rewrote ci.yaml: removed push 'feature-*', node-version-file .nvmrc, npm install, actions v4, chained needs install->lint->test->build, CI=true npm run test, fixed build cache key node-modules-, fail-on-cache-miss, workflow env REACT_APP_API_URL. Committed and pushed to PR #1. User asked when they can check GitHub."
+- files_affected: "codebase/rdicidr-0.1.0/package.json, codebase/rdicidr-0.1.0/package-lock.json, .github/workflows/ci.yaml"
